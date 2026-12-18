@@ -23,7 +23,7 @@ const SECRET = `ghp_${"A".repeat(36)}`;
 const PLACEHOLDER = /🔒[A-Za-z0-9_]+🔓/;
 
 if (!fs.existsSync(path.join(repoRoot, "dist", "plugin.js"))) {
-  console.error("dist/plugin.js is missing; run `npm run build` first.");
+  console.error("dist/plugin.js is missing; run `npm run compile` first.");
   process.exit(1);
 }
 

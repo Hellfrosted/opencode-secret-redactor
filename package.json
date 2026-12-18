@@ -23,8 +23,8 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "tsup",
-    "dev": "npm run typecheck && npm run test && npm run build",
+    "compile": "tsup",
+    "dev": "npm run typecheck && npm run test && npm run compile",
     "test": "vitest run",
     "test:watch": "vitest",
     "e2e": "node scripts/e2e.mjs",
@@ -32,7 +32,7 @@
     "lint": "biome check src/",
     "lint:fix": "biome check --write src/",
     "format": "biome format --write src/",
-    "prepublishOnly": "npm run lint && npm run typecheck && npm run test && npm run build"
+    "prepublishOnly": "npm run lint && npm run typecheck && npm run test && npm run compile"
   },
   "keywords": [
     "opencode",

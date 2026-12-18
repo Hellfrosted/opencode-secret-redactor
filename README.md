@@ -17,34 +17,32 @@ targeted the v1 API (`@opencode-ai/plugin`) and does not load on OpenCode 2.x.
 
 ## Install
 
-OpenCode v2 auto-discovers plugins placed in its global `plugins/` directory
-(`~/.config/opencode/plugins/<name>`). Clone the repository there:
-
 ```sh
-git clone https://github.com/Hellfrosted/opencode-secret-redactor.git \
-  ~/.config/opencode/plugins/opencode-secret-redactor
+opencode plugin add git+https://github.com/Hellfrosted/opencode-secret-redactor.git
 ```
 
-That is all: the built `dist/` is committed and has no runtime dependencies, so there is no build
-step or registry publish. Restart OpenCode and it loads the plugin automatically.
-
-To update later:
+or the GitHub shorthand:
 
 ```sh
-git -C ~/.config/opencode/plugins/opencode-secret-redactor pull --ff-only
+opencode plugin add github:Hellfrosted/opencode-secret-redactor
 ```
 
-> Note: `opencode plugin add git+https://github.com/Hellfrosted/opencode-secret-redactor.git` is
-> broken in OpenCode 2.6.3 itself (its bundled npm fails with `git dep preparation failed` for any
-> Git dependency, including upstream plugins). Use the clone-into-`plugins/` method above, or point
-> `plugins` in `~/.config/opencode/opencode.json` at the checkout directory explicitly:
+The built `dist/` is committed and has no runtime dependencies, so the install needs no build step.
+
+Remove it again with:
+
+```sh
+opencode plugin remove opencode-secret-redactor
+```
+
+> Why no npm package? This fork is not published to npm (the original
+> `opencode-secret-redactor@0.5.1` there is the v1-only release). Install from Git.
 >
-> ```json
-> { "plugins": ["/home/you/.config/opencode/plugins/opencode-secret-redactor"] }
-> ```
->
-> Remove it with `rm -rf ~/.config/opencode/plugins/opencode-secret-redactor` (and drop the config
-> entry if you added one).
+> Note for maintainers: the package deliberately has no `build`, `prepare`, `prepack`,
+> `preinstall`, `install`, or `postinstall` script. OpenCode 2.6.3's bundled npm runs "git dep
+> preparation" for any Git dependency that declares one of those scripts, and that preparation is
+> broken in 2.6.3 (`Unrecognized flag: --no-dry-run`). The compile script is therefore named
+> `compile`; keep it that way, or `opencode plugin add <git>` will fail again.
 
 ## Detected secret types
 
@@ -99,7 +97,7 @@ Set plugin option `log: false` to silence it.
 npm install
 npm run typecheck   # tsc against @opencode/plugin 2.6.3
 npm test            # vitest (unit + fake-v2-context harness)
-npm run build       # tsup -> dist/ (commit dist/ after building)
+npm run compile     # tsup -> dist/ (commit dist/ after building)
 npm run e2e         # end-to-end: fake OpenAI-compatible model + real `opencode run`
 ```
 
