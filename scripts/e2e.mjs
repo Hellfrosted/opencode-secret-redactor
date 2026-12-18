@@ -9,6 +9,7 @@
 //   4. the plugin logged its redactions.
 //
 // Usage: node scripts/e2e.mjs        (needs `opencode` v2 on PATH and a built dist/)
+//        E2E_PLUGIN="git+https://github.com/Hellfrosted/opencode-secret-redactor.git" node scripts/e2e.mjs
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -19,6 +20,7 @@ import { fileURLToPath } from "node:url";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const opencode = process.env.OPENCODE_BIN || "opencode";
+const pluginSpec = process.env.E2E_PLUGIN || repoRoot;
 const SECRET = `ghp_${"A".repeat(36)}`;
 const PLACEHOLDER = /🔒[A-Za-z0-9_]+🔓/;
 
@@ -154,7 +156,7 @@ fs.writeFileSync(
   path.join(configDir, "opencode.json"),
   JSON.stringify(
     {
-      plugins: [repoRoot],
+      plugins: [pluginSpec],
       providers: {
         fake: {
           name: "Fake",
