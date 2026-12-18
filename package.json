@@ -1,25 +1,26 @@
 {
   "name": "opencode-secret-redactor",
-  "version": "0.5.1",
-  "description": "OpenCode plugin that redacts secrets from LLM context and restores them for tool execution",
+  "version": "1.0.0",
+  "description": "OpenCode v2 plugin that redacts secrets from LLM context and restores them for tool execution",
   "type": "module",
-  "main": "./dist/plugin.cjs",
+  "main": "./dist/plugin.js",
   "module": "./dist/plugin.js",
   "types": "./dist/plugin.d.ts",
   "exports": {
     ".": {
       "types": "./dist/plugin.d.ts",
       "import": "./dist/plugin.js",
-      "require": "./dist/plugin.cjs"
+      "default": "./dist/plugin.js"
     },
     "./lib": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
+      "import": "./dist/index.js"
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "README.md",
+    "LICENSE"
   ],
   "scripts": {
     "build": "tsup",
@@ -41,18 +42,23 @@
     "llm",
     "ai"
   ],
-  "author": "casonadams",
+  "author": "casonadams (original), Hellfrosted (v2 port)",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/casonadams/opencode-secret-redactor"
+    "url": "https://github.com/Hellfrosted/opencode-secret-redactor"
   },
   "peerDependencies": {
-    "@opencode-ai/plugin": "*"
+    "@opencode/plugin": ">=2.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@opencode/plugin": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@biomejs/biome": "^2.4.9",
-    "@opencode-ai/plugin": "latest",
+    "@opencode/plugin": "2.6.3",
     "tsup": "^8.0.0",
     "typescript": "^5.5.0",
     "vitest": "^2.0.0"

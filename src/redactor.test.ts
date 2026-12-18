@@ -10,7 +10,7 @@ describe("redactString", () => {
     const result = redactString(`token: ${jwt}`, vault);
 
     expect(result.text).toBe("token: 🔒jwt_1🔓");
-    expect(result.labels).toContain("jwt_1");
+    expect(result.tokens).toEqual(["🔒jwt_1🔓"]);
   });
 
   it("redacts pre-stored secrets before pattern detection", () => {
@@ -19,7 +19,28 @@ describe("redactString", () => {
 
     const result = redactString("using custom-secret-value here", vault);
 
-    expect(result.text).toBe("using 🔒my_secret🔓 here");
+    expect(result.text).toBe("using 🔒my_secret_1🔓 here");
+  });
+
+  it("leaves text without secrets unchanged and reports no tokens", () => {
+    const vault = createVault();
+    const result = redactString("nothing to see here", vault);
+
+    expect(result.text).toBe("nothing to see here");
+    expect(result.tokens).toEqual([]);
+  });
+
+  it("does not collide placeholders for two secrets of the same type across calls", () => {
+    const vault = createVault();
+    const a = "ghp_" + "A".repeat(36);
+    const b = "ghp_" + "B".repeat(36);
+
+    const first = redactString(`a=${a}`, vault);
+    const second = redactString(`b=${b}`, vault);
+
+    expect(first.text).not.toBe(second.text);
+    expect(vault.unscrubText(first.text)).toBe(`a=${a}`);
+    expect(vault.unscrubText(second.text)).toBe(`b=${b}`);
   });
 });
 
@@ -35,8 +56,8 @@ describe("redactDeep", () => {
     const output = result.value as Record<string, unknown>;
 
     expect(output.stdout).toBe("token: 🔒gitlab_pat_1🔓");
-    expect((output.nested as Record<string, unknown>).deep).toBe("🔒github_pat_1🔓");
-    expect(result.labels).toHaveLength(2);
+    expect((output.nested as Record<string, unknown>).deep).toBe("🔒github_pat_2🔓");
+    expect(result.tokens).toHaveLength(2);
   });
 
   it("redacts secrets in arrays", () => {
@@ -57,7 +78,24 @@ describe("redactDeep", () => {
     const result = redactDeep(input, vault);
 
     expect(result.value).toEqual(input);
-    expect(result.labels).toHaveLength(0);
+    expect(result.tokens).toHaveLength(0);
+  });
+
+  it("keeps the original object identity when nothing changes", () => {
+    const vault = createVault();
+    const input = { a: "hello", b: [1, 2] };
+
+    expect(redactDeep(input, vault).value).toBe(input);
+  });
+
+  it("does not mangle non-plain objects such as Date", () => {
+    const vault = createVault();
+    const date = new Date("2026-01-01T00:00:00Z");
+    const input = { when: date, token: "ghp_" + "A".repeat(36) };
+
+    const result = redactDeep(input, vault).value as Record<string, unknown>;
+
+    expect(result.when).toBe(date);
   });
 });
 
@@ -65,7 +103,7 @@ describe("unredactDeep", () => {
   it("restores redacted tokens to real values", () => {
     const vault = createVault();
     const secret = "glpat-xyzABCDEFGH12345678901234";
-    vault.store("gitlab_pat_1", secret);
+    vault.store("gitlab_pat", secret);
 
     const result = unredactDeep("🔒gitlab_pat_1🔓", vault);
 
@@ -76,7 +114,7 @@ describe("unredactDeep", () => {
     const vault = createVault();
     vault.store("tok", "real-value");
 
-    const input = { cmd: "curl 🔒tok🔓", meta: { x: "🔒tok🔓" } };
+    const input = { cmd: "curl 🔒tok_1🔓", meta: { x: "🔒tok_1🔓" } };
     const result = unredactDeep(input, vault) as Record<string, unknown>;
 
     expect(result.cmd).toBe("curl real-value");

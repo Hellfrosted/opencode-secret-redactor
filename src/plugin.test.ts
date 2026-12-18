@@ -1,218 +1,283 @@
+import type { Context } from "@opencode/plugin";
 import { describe, expect, it, vi } from "vitest";
-import { SecretRedactor } from "./plugin.js";
+import SecretRedactorDefault, { SecretRedactor } from "./plugin.js";
 
-function createMockClient() {
+const GH_A = `ghp_${"A".repeat(36)}`;
+const GH_B = `ghp_${"B".repeat(36)}`;
+
+type HookFn = (event: never) => unknown;
+type HookName = "prompt" | "context" | "compaction" | "generate" | "title";
+type ToolHookName = "execute.before" | "execute.after";
+
+function createHarness(options: Record<string, unknown> = {}) {
+  const sessionHooks = new Map<string, HookFn[]>();
+  const toolHooks = new Map<string, HookFn[]>();
+
+  const register = (map: Map<string, HookFn[]>) => (name: string, callback: HookFn) => {
+    const list = map.get(name) ?? [];
+    list.push(callback);
+    map.set(name, list);
+    return Promise.resolve({ dispose: async () => {} });
+  };
+
+  const ctx = {
+    options,
+    session: { hook: register(sessionHooks) },
+    tool: { hook: register(toolHooks) },
+  } as unknown as Context;
+
+  const ready = SecretRedactor.setup(ctx);
+
+  const call = <T>(map: Map<string, HookFn[]>, name: string, event: T): T => {
+    for (const callback of map.get(name) ?? []) callback(event as never);
+    return event;
+  };
+
   return {
-    tui: {
-      showToast: vi.fn().mockResolvedValue(true),
+    ready,
+    sessionNames: () => Array.from(sessionHooks.keys()).sort(),
+    toolNames: () => Array.from(toolHooks.keys()).sort(),
+    session: <T>(name: HookName, event: T): T => {
+      call(sessionHooks, name, event);
+      return event;
+    },
+    tool: <T>(name: ToolHookName, event: T): T => {
+      call(toolHooks, name, event);
+      return event;
     },
   };
 }
 
-describe("SecretRedactor plugin", () => {
-  it("initializes and returns hook handlers", async () => {
-    const client = createMockClient();
-    const hooks = await SecretRedactor({ client } as never);
-
-    expect(hooks).toHaveProperty("chat.message");
-    expect(hooks).toHaveProperty("experimental.chat.messages.transform");
-    expect(hooks).toHaveProperty("tool.execute.before");
-    expect(hooks).toHaveProperty("tool.execute.after");
+describe("SecretRedactor v2 plugin definition", () => {
+  it("exports the v2 shape: default object with id and setup", () => {
+    expect(SecretRedactorDefault).toBe(SecretRedactor);
+    expect(SecretRedactor.id).toBe("opencode-secret-redactor");
+    expect(typeof SecretRedactor.setup).toBe("function");
   });
 
-  it("redacts secrets in user chat message text parts", async () => {
-    const client = createMockClient();
-    const hooks = await SecretRedactor({ client } as never);
-    const chatHook = hooks["chat.message"] as (
-      input: Record<string, unknown>,
-      output: { parts: Array<{ type: string; text?: string }> },
-    ) => Promise<void>;
+  it("registers the v2 session and tool hooks", async () => {
+    const harness = createHarness();
+    await harness.ready;
 
-    const parts = [
-      { type: "text", text: "my token is ghp_R8z3kL9mN2pQ5tV7wX0yB4dF6hJ1oS3uA8cE" },
-      { type: "file", mime: "image/png", url: "data:..." },
-    ];
-
-    await chatHook({}, { parts } as never);
-
-    expect(parts[0].text).toMatch(/^my token is 🔒github_pat_\d+🔓$/);
-    expect(parts[1]).not.toHaveProperty("text");
+    expect(harness.sessionNames()).toEqual([
+      "compaction",
+      "context",
+      "generate",
+      "prompt",
+      "title",
+    ]);
+    expect(harness.toolNames()).toEqual(["execute.after", "execute.before"]);
   });
 
-  it("fires a toast when secrets are redacted in chat messages", async () => {
-    const client = createMockClient();
-    const hooks = await SecretRedactor({ client } as never);
-    const chatHook = hooks["chat.message"] as (
-      input: Record<string, unknown>,
-      output: { parts: Array<{ type: string; text?: string }> },
-    ) => Promise<void>;
+  it("redacts secrets in the user prompt hook", async () => {
+    const harness = createHarness({ log: false });
+    await harness.ready;
+    const event = { sessionID: "s1", prompt: { text: `my token is ${GH_A}` } };
 
-    const parts = [{ type: "text", text: "my token is ghp_R8z3kL9mN2pQ5tV7wX0yB4dF6hJ1oS3uA8cE" }];
+    harness.session("prompt", event);
 
-    await chatHook({}, { parts } as never);
+    expect(event.prompt.text).toBe("my token is 🔒github_pat_1🔓");
+  });
 
-    expect(client.tui.showToast).toHaveBeenCalledWith({
-      body: {
-        message: expect.stringContaining("Redacted 1 secret(s) from chat"),
-        variant: "warning",
+  it("redacts secrets in the LLM context hook", async () => {
+    const harness = createHarness({ log: false });
+    await harness.ready;
+    const event = {
+      system: [{ type: "text", text: "system" }],
+      messages: [
+        { role: "user", content: [{ type: "text", text: `key ${GH_A}` }] },
+        {
+          role: "tool",
+          content: [
+            {
+              type: "tool-result",
+              id: "1",
+              name: "read",
+              result: { type: "text", value: `out ${GH_B}` },
+            },
+          ],
+        },
+      ],
+    };
+
+    harness.session("context", event);
+
+    expect((event.messages[0].content[0] as { text: string }).text).toBe("key 🔒github_pat_1🔓");
+    const toolPart = event.messages[1].content[0] as { result: { value: string } };
+    expect(toolPart.result.value).toBe("out 🔒github_pat_2🔓");
+    expect(event.system[0].text).toBe("system");
+  });
+
+  it("redacts secrets in compaction, generate and title requests too", async () => {
+    const harness = createHarness({ log: false });
+    await harness.ready;
+
+    for (const hook of ["compaction", "generate", "title"] as const) {
+      const event = {
+        system: [],
+        messages: [{ role: "user", content: [{ type: "text", text: `key ${GH_A}` }] }],
+      };
+      harness.session(hook, event);
+      expect((event.messages[0].content[0] as { text: string }).text).toBe("key 🔒github_pat_1🔓");
+    }
+  });
+});
+
+describe("tool.execute.after (v2)", () => {
+  it("redacts output, content, metadata and fires a log line", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const harness = createHarness();
+    await harness.ready;
+    const event = {
+      tool: "shell",
+      status: "completed" as const,
+      input: { command: "cat .env" },
+      result: {
+        output: { stdout: `token ${GH_A}` },
+        content: `output: ${GH_A}`,
+        metadata: { stderr: `also ${GH_A}` },
       },
+    };
+
+    harness.tool("execute.after", event);
+
+    const result = event.result as {
+      output: { stdout: string };
+      content: string;
+      metadata: { stderr: string };
+    };
+    expect(result.output.stdout).toBe("token 🔒github_pat_1🔓");
+    expect(result.content).toBe("output: 🔒github_pat_1🔓");
+    expect(result.metadata.stderr).toBe("also 🔒github_pat_1🔓");
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("Redacted 1 secret(s) from shell"));
+    warn.mockRestore();
+  });
+
+  it("redacts content items in the array form", async () => {
+    const harness = createHarness({ log: false });
+    await harness.ready;
+    const event = {
+      tool: "read",
+      status: "completed" as const,
+      input: {},
+      result: {
+        content: [
+          { type: "text", text: `line: ${GH_A}` },
+          { type: "file", uri: "data:image/png;base64,AAAA", mime: "image/png" },
+        ],
+      },
+    };
+
+    harness.tool("execute.after", event);
+
+    const content = (event.result as { content: Array<Record<string, unknown>> }).content;
+    expect(content[0].text).toBe("line: 🔒github_pat_1🔓");
+    expect(content[1]).toEqual({
+      type: "file",
+      uri: "data:image/png;base64,AAAA",
+      mime: "image/png",
     });
   });
 
-  it("redacts JWT in bash tool output", async () => {
-    const client = createMockClient();
-    const hooks = await SecretRedactor({ client } as never);
-    const afterHook = hooks["tool.execute.after"] as (
-      input: Record<string, unknown>,
-      output: Record<string, unknown>,
-    ) => Promise<void>;
+  it("redacts tool error messages and metadata", async () => {
+    const harness = createHarness({ log: false });
+    await harness.ready;
+    const event = {
+      tool: "shell",
+      status: "error" as const,
+      input: {},
+      error: { message: `command failed with ${GH_A}`, metadata: { hint: GH_A } },
+    };
 
-    const jwt =
-      "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyIjoiZmFrZSJ9.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c";
-    const output = { output: `token: ${jwt}` };
+    harness.tool("execute.after", event);
 
-    await afterHook({ tool: "bash" }, output);
-
-    expect(output.output).toMatch(/^token: 🔒jwt_\d+🔓$/);
+    expect((event.error as { message: string }).message).toBe(
+      "command failed with 🔒github_pat_1🔓",
+    );
+    expect((event.error as { metadata: { hint: string } }).metadata.hint).toBe("🔒github_pat_1🔓");
   });
 
-  it("fires a toast when secrets are redacted in tool output", async () => {
-    const client = createMockClient();
-    const hooks = await SecretRedactor({ client } as never);
-    const afterHook = hooks["tool.execute.after"] as (
-      input: Record<string, unknown>,
-      output: Record<string, unknown>,
-    ) => Promise<void>;
-
-    const jwt =
-      "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyIjoiZmFrZSJ9.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c";
-    await afterHook({ tool: "bash" }, { output: jwt });
-
-    expect(client.tui.showToast).toHaveBeenCalledWith({
-      body: {
-        message: expect.stringContaining("Redacted 1 secret(s) from bash"),
-        variant: "warning",
-      },
+  it("does not collide placeholders for two secrets of the same type", async () => {
+    const harness = createHarness({ log: false });
+    await harness.ready;
+    const first = harness.tool("execute.after", {
+      tool: "read",
+      status: "completed" as const,
+      input: {},
+      result: { content: `a ${GH_A}` },
     });
-  });
-
-  it("unredacts tokens in bash tool args before execution", async () => {
-    const client = createMockClient();
-    const hooks = await SecretRedactor({ client } as never);
-    const afterHook = hooks["tool.execute.after"] as (
-      input: Record<string, unknown>,
-      output: Record<string, unknown>,
-    ) => Promise<void>;
-    const beforeHook = hooks["tool.execute.before"] as (
-      input: Record<string, unknown>,
-      output: Record<string, unknown>,
-    ) => Promise<void>;
-
-    // First redact a JWT via tool output
-    const jwt =
-      "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyIjoiZmFrZSJ9.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c";
-    const toolOutput = { output: jwt };
-    await afterHook({ tool: "bash" }, toolOutput);
-
-    // Extract the redacted label
-    const redactedToken = toolOutput.output as string;
-
-    // Then use the redacted token in a command
-    const args = { command: `curl -H 'Bearer ${redactedToken}'` };
-    await beforeHook({ tool: "bash" }, { args });
-
-    expect(args.command).toBe(`curl -H 'Bearer ${jwt}'`);
-  });
-
-  it("skips tools not in scope", async () => {
-    const client = createMockClient();
-    const hooks = await SecretRedactor({ client } as never);
-    const afterHook = hooks["tool.execute.after"] as (
-      input: Record<string, unknown>,
-      output: Record<string, unknown>,
-    ) => Promise<void>;
-
-    const jwt =
-      "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyIjoiZmFrZSJ9.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c";
-    const output = { output: jwt };
-
-    await afterHook({ tool: "glob" }, output);
-
-    expect(output.output).toBe(jwt);
-  });
-
-  it("handles null/undefined output gracefully", async () => {
-    const client = createMockClient();
-    const hooks = await SecretRedactor({ client } as never);
-    const afterHook = hooks["tool.execute.after"] as (
-      input: Record<string, unknown>,
-      output: Record<string, unknown>,
-    ) => Promise<void>;
-
-    await afterHook({ tool: "bash" }, { output: undefined });
-    await afterHook({ tool: "bash" }, { output: null });
-
-    // Should not throw
-    expect(client.tui.showToast).not.toHaveBeenCalled();
-  });
-
-  it("redacts secrets in experimental.chat.messages.transform", async () => {
-    const client = createMockClient();
-    const hooks = await SecretRedactor({ client } as never);
-    const transformHook = hooks["experimental.chat.messages.transform"] as (
-      input: Record<string, unknown>,
-      output: {
-        messages: Array<{
-          info: Record<string, unknown>;
-          parts: Array<{ type: string; text?: string }>;
-        }>;
-      },
-    ) => Promise<void>;
-
-    const messages = [
-      {
-        info: { role: "user" },
-        parts: [{ type: "text", text: "my key is ghp_R8z3kL9mN2pQ5tV7wX0yB4dF6hJ1oS3uA8cE" }],
-      },
-      {
-        info: { role: "assistant" },
-        parts: [{ type: "text", text: "no secrets here" }],
-      },
-    ];
-
-    await transformHook({}, { messages } as never);
-
-    expect(messages[0].parts[0].text).toMatch(/^my key is 🔒github_pat_\d+🔓$/);
-    expect(messages[1].parts[0].text).toBe("no secrets here");
-  });
-
-  it("fires a toast when secrets are redacted in messages.transform", async () => {
-    const client = createMockClient();
-    const hooks = await SecretRedactor({ client } as never);
-    const transformHook = hooks["experimental.chat.messages.transform"] as (
-      input: Record<string, unknown>,
-      output: {
-        messages: Array<{
-          info: Record<string, unknown>;
-          parts: Array<{ type: string; text?: string }>;
-        }>;
-      },
-    ) => Promise<void>;
-
-    const messages = [
-      {
-        info: { role: "user" },
-        parts: [{ type: "text", text: "ghp_R8z3kL9mN2pQ5tV7wX0yB4dF6hJ1oS3uA8cE" }],
-      },
-    ];
-
-    await transformHook({}, { messages } as never);
-
-    expect(client.tui.showToast).toHaveBeenCalledWith({
-      body: {
-        message: expect.stringContaining("Redacted 1 secret(s) from LLM context"),
-        variant: "warning",
-      },
+    const second = harness.tool("execute.after", {
+      tool: "read",
+      status: "completed" as const,
+      input: {},
+      result: { content: `b ${GH_B}` },
     });
+
+    const aToken = (first.result as { content: string }).content.replace("a ", "");
+    const bToken = (second.result as { content: string }).content.replace("b ", "");
+    expect(aToken).not.toBe(bToken);
+
+    // Using the first placeholder in a shell command must restore the first secret, not the second.
+    const before = harness.tool("execute.before", {
+      tool: "shell",
+      input: { command: `echo ${aToken}` },
+    });
+    expect((before.input as { command: string }).command).toBe(`echo ${GH_A}`);
+  });
+});
+
+describe("tool.execute.before (v2)", () => {
+  it("restores placeholders in shell, bash, write, edit and patch inputs", async () => {
+    const harness = createHarness({ log: false });
+    await harness.ready;
+    harness.tool("execute.after", {
+      tool: "shell",
+      status: "completed" as const,
+      input: {},
+      result: { content: GH_A },
+    });
+    const token = "🔒github_pat_1🔓";
+
+    for (const tool of ["shell", "bash", "write", "edit", "patch"]) {
+      const event = {
+        tool,
+        input: { command: `curl -H 'Authorization: Bearer ${token}'`, nested: { text: token } },
+      };
+      harness.tool("execute.before", event);
+      const input = event.input as { command: string; nested: { text: string } };
+      expect(input.command).toBe(`curl -H 'Authorization: Bearer ${GH_A}'`);
+      expect(input.nested.text).toBe(GH_A);
+    }
+  });
+
+  it("does not unredact placeholders for other tools", async () => {
+    const harness = createHarness({ log: false });
+    await harness.ready;
+    const event = { tool: "read", input: { path: "🔒github_pat_1🔓" } };
+
+    harness.tool("execute.before", event);
+
+    expect((event.input as { path: string }).path).toBe("🔒github_pat_1🔓");
+  });
+
+  it("round-trips: redact a bash output then reuse the placeholder in a new command", async () => {
+    const harness = createHarness({ log: false });
+    await harness.ready;
+    const after = harness.tool("execute.after", {
+      tool: "shell",
+      status: "completed" as const,
+      input: { command: "printenv GITHUB_TOKEN" },
+      result: { content: `GITHUB_TOKEN=${GH_A}\n` },
+    });
+    const placeholder = (after.result as { content: string }).content.split("=")[1].trim();
+    const before = harness.tool("execute.before", {
+      tool: "shell",
+      input: { command: `gh auth login --with-token <<< '${placeholder}'` },
+    });
+
+    expect(placeholder).toBe("🔒github_pat_1🔓");
+    expect((before.input as { command: string }).command).toBe(
+      `gh auth login --with-token <<< '${GH_A}'`,
+    );
   });
 });
