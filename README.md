@@ -17,33 +17,34 @@ targeted the v1 API (`@opencode-ai/plugin`) and does not load on OpenCode 2.x.
 
 ## Install
 
-Install straight from this public repository:
+OpenCode v2 auto-discovers plugins placed in its global `plugins/` directory
+(`~/.config/opencode/plugins/<name>`). Clone the repository there:
 
 ```sh
-opencode plugin add git+https://github.com/Hellfrosted/opencode-secret-redactor.git
+git clone https://github.com/Hellfrosted/opencode-secret-redactor.git \
+  ~/.config/opencode/plugins/opencode-secret-redactor
 ```
 
-The built `dist/` is committed, so no build step or registry publish is needed.
+That is all: the built `dist/` is committed and has no runtime dependencies, so there is no build
+step or registry publish. Restart OpenCode and it loads the plugin automatically.
 
-Pin a commit for reproducibility:
+To update later:
 
 ```sh
-opencode plugin add git+https://github.com/Hellfrosted/opencode-secret-redactor.git#<commit>
+git -C ~/.config/opencode/plugins/opencode-secret-redactor pull --ff-only
 ```
 
-Remove it again with:
-
-```sh
-opencode plugin remove opencode-secret-redactor
-```
-
-Or add it to `~/.config/opencode/opencode.json` manually (v2 config key is `plugins`):
-
-```json
-{
-  "plugins": ["git+https://github.com/Hellfrosted/opencode-secret-redactor.git"]
-}
-```
+> Note: `opencode plugin add git+https://github.com/Hellfrosted/opencode-secret-redactor.git` is
+> broken in OpenCode 2.6.3 itself (its bundled npm fails with `git dep preparation failed` for any
+> Git dependency, including upstream plugins). Use the clone-into-`plugins/` method above, or point
+> `plugins` in `~/.config/opencode/opencode.json` at the checkout directory explicitly:
+>
+> ```json
+> { "plugins": ["/home/you/.config/opencode/plugins/opencode-secret-redactor"] }
+> ```
+>
+> Remove it with `rm -rf ~/.config/opencode/plugins/opencode-secret-redactor` (and drop the config
+> entry if you added one).
 
 ## Detected secret types
 
@@ -99,7 +100,16 @@ npm install
 npm run typecheck   # tsc against @opencode/plugin 2.6.3
 npm test            # vitest (unit + fake-v2-context harness)
 npm run build       # tsup -> dist/ (commit dist/ after building)
+npm run e2e         # end-to-end: fake OpenAI-compatible model + real `opencode run`
 ```
+
+`npm run e2e` starts a stub model server, loads the plugin into a throwaway OpenCode v2 profile,
+and asserts that a secret read by the model never reaches any model request, the placeholder is
+used, and the shell tool received the restored real value.
+
+> Current status: verified against OpenCode **2.6.3** on 2026-12-18 (70 unit tests + E2E pass; the
+> original plugin fails to load on 2.6.3 with `Plugin must export a default definition with an id
+> and an effect or setup function`).
 
 ## Security notes
 
