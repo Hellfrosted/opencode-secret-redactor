@@ -69,14 +69,16 @@ Set plugin option `log: false` to silence it.
 
 ## Verify it is working
 
-1. Install the plugin and start OpenCode.
-2. Confirm it loaded:
+1. Install the plugin (`opencode plugin add github:Hellfrosted/opencode-secret-redactor`).
+2. Confirm it loaded (note: `opencode plugin list` does not reliably show git-installed plugins):
 
    ```sh
-   opencode --standalone --print-logs --log-level debug plugin list
+   opencode --standalone --print-logs --log-level debug debug config 2>&1 | grep 'loading plugin'
    ```
 
-   You should see the plugin in the list and no `failed to load plugin` warning in the log.
+   You should see a line for `opencode-secret-redactor` pointing at
+   `~/.cache/opencode/npm/git-opencode-secret-redactor-.../dist/plugin.js` and no
+   `failed to load plugin` warning.
 
 3. Create a fake secret file:
 
@@ -98,12 +100,14 @@ npm install
 npm run typecheck   # tsc against @opencode/plugin 2.6.3
 npm test            # vitest (unit + fake-v2-context harness)
 npm run compile     # tsup -> dist/ (commit dist/ after building)
-npm run e2e         # end-to-end: fake OpenAI-compatible model + real `opencode run`
+npm run e2e         # end-to-end against the public Git spec (non-local install)
+E2E_PLUGIN=local npm run e2e   # same checks against the working tree
 ```
 
-`npm run e2e` starts a stub model server, loads the plugin into a throwaway OpenCode v2 profile,
-and asserts that a secret read by the model never reaches any model request, the placeholder is
-used, and the shell tool received the restored real value.
+`npm run e2e` starts a stub model server, loads the plugin into a throwaway OpenCode v2 profile
+using the same public Git spec users install (non-local), and asserts that a secret read by the
+model never reaches any model request, the placeholder is used, and the shell tool received the
+restored real value. `E2E_PLUGIN=local npm run e2e` points the profile at this checkout instead.
 
 > Current status: verified against OpenCode **2.6.3** on 2026-12-18 (70 unit tests + E2E pass; the
 > original plugin fails to load on 2.6.3 with `Plugin must export a default definition with an id

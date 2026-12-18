@@ -8,8 +8,11 @@
 //   3. the shell command ran with the real secret restored (out.txt contains it),
 //   4. the plugin logged its redactions.
 //
-// Usage: node scripts/e2e.mjs        (needs `opencode` v2 on PATH and a built dist/)
-//        E2E_PLUGIN="git+https://github.com/Hellfrosted/opencode-secret-redactor.git" node scripts/e2e.mjs
+// By default it installs the plugin the same way users do (the public Git spec, non-local).
+// Use E2E_PLUGIN=local to test the working tree instead, or E2E_PLUGIN=<any opencode plugin spec>.
+//
+// Usage: node scripts/e2e.mjs        (needs `opencode` v2 on PATH)
+//        E2E_PLUGIN=local node scripts/e2e.mjs
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -19,12 +22,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const GIT_SPEC = "git+https://github.com/Hellfrosted/opencode-secret-redactor.git";
 const opencode = process.env.OPENCODE_BIN || "opencode";
-const pluginSpec = process.env.E2E_PLUGIN || repoRoot;
+const requestedPlugin = process.env.E2E_PLUGIN;
+const pluginSpec = !requestedPlugin ? GIT_SPEC : requestedPlugin === "local" ? repoRoot : requestedPlugin;
 const SECRET = `ghp_${"A".repeat(36)}`;
 const PLACEHOLDER = /🔒[A-Za-z0-9_]+🔓/;
 
-if (!fs.existsSync(path.join(repoRoot, "dist", "plugin.js"))) {
+if (pluginSpec === repoRoot && !fs.existsSync(path.join(repoRoot, "dist", "plugin.js"))) {
   console.error("dist/plugin.js is missing; run `npm run compile` first.");
   process.exit(1);
 }
